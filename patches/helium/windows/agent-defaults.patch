@@ -1,0 +1,49 @@
+--- a/chrome/app/chrome_main_delegate.cc
++++ b/chrome/app/chrome_main_delegate.cc
+@@ -672,6 +672,22 @@
+       command_line->AppendSwitchPath(switches::kUserDataDir, user_data_dir);
+     } else if (policy_set) {
+       chrome::SetUserDataDirSetByPolicy();
++    } else if (!command_line->HasSwitch(switches::kUserDataDir)) {
++      // Agent default: persistent profile under the install; an explicit
++      // --user-data-dir or policy always wins.
++      base::FilePath exe_dir;
++      if (base::PathService::Get(base::FILE_EXE, &exe_dir)) {
++        user_data_dir =
++            exe_dir.DirName().Append(FILE_PATH_LITERAL("User Data"));
++        if (base::PathService::OverrideAndCreateIfNeeded(
++                chrome::DIR_USER_DATA, user_data_dir, false, true)) {
++          command_line->AppendSwitchPath(switches::kUserDataDir,
++                                         user_data_dir);
++        } else {
++          // Install dir not writable: fall back to the platform default.
++          user_data_dir = base::FilePath(user_data_dir_buf);
++        }
++      }
+     }
+     CHECK(base::PathService::OverrideAndCreateIfNeeded(
+         chrome::DIR_USER_DATA, user_data_dir, false, true));
+@@ -1255,6 +1271,23 @@
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++  if (is_browser) {
++    // Agent defaults: CDP always reachable on a fixed port unless explicitly
++    // overridden, and no first-run / default-browser / crash-restore prompts.
++    base::CommandLine* current_command_line =
++        base::CommandLine::ForCurrentProcess();
++    if (!current_command_line->HasSwitch(::switches::kRemoteDebuggingPipe) &&
++        !current_command_line->HasSwitch(::switches::kRemoteDebuggingPort)) {
++      current_command_line->AppendSwitchASCII(
++          ::switches::kRemoteDebuggingPort, "9222");
++    }
++    current_command_line->AppendSwitch(switches::kNoFirstRun);
++    current_command_line->AppendSwitch(switches::kNoDefaultBrowserCheck);
++    current_command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
++  }
++#endif
++
+   // The DevTools remote debugging pipe file descriptors need to be checked
+   // before any other files are opened, see https://crbug.com/40259890.
+ #if BUILDFLAG(IS_WIN)
