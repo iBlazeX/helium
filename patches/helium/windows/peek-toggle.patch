@@ -1,3 +1,4 @@
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
 --- a/chrome/browser/chrome_browser_main.cc
 +++ b/chrome/browser/chrome_browser_main.cc
 @@ -144,8 +144,10 @@
@@ -11,7 +12,7 @@
  #include "ui/gl/gl_switches.h"
  
  // Per-platform #include blocks, in alphabetical order.
-@@ -248,6 +250,7 @@
+@@ -248,10 +250,13 @@
  #endif
  
  #if BUILDFLAG(IS_WIN)
@@ -19,7 +20,13 @@
  #include "base/win/win_util.h"
  #include "chrome/browser/first_run/upgrade_util_win.h"
  #include "chrome/browser/notifications/win/notification_launch_id.h"
-@@ -550,6 +553,59 @@
+ #include "chrome/browser/startup/startup_launch_manager.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #include "chrome/browser/ui/network_profile_bubble.h"
+ #include "chrome/browser/webnn/win_app_runtime_installer.h"
+ #include "chrome/browser/win/browser_util.h"
+@@ -550,6 +555,59 @@ OSStatus KeychainCallback(SecKeychainEvent keychain_event,
  #endif
  
  #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
@@ -79,7 +86,7 @@
  void ProcessSingletonNotificationCallbackImpl(
      base::CommandLine command_line,
      const base::FilePath& current_directory) {
-@@ -560,6 +616,14 @@
+@@ -560,6 +618,14 @@ void ProcessSingletonNotificationCallbackImpl(
    }
  
  #if BUILDFLAG(IS_WIN)
