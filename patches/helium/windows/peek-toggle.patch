@@ -19,7 +19,7 @@
  #include "base/win/win_util.h"
  #include "chrome/browser/first_run/upgrade_util_win.h"
  #include "chrome/browser/notifications/win/notification_launch_id.h"
-@@ -550,12 +553,75 @@
+@@ -550,6 +553,59 @@
  #endif
  
  #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
@@ -79,10 +79,10 @@
  void ProcessSingletonNotificationCallbackImpl(
      base::CommandLine command_line,
      const base::FilePath& current_directory) {
-   // Drop the request if the browser process is already shutting down.
-   if (!g_browser_process || g_browser_process->IsShuttingDown() ||
-       browser_shutdown::HasShutdownStarted()) {
-+#if BUILDFLAG(IS_WIN)
+@@ -560,6 +616,14 @@
+   }
+ 
+ #if BUILDFLAG(IS_WIN)
 +  // Helium: `--peek` toggles the last-active browser window between its
 +  // offscreen (hidden) and on-screen (peek) rects; it must not open a new
 +  // browser window.
@@ -90,8 +90,7 @@
 +    TogglePeekForLastActiveBrowser();
 +    return;
 +  }
-+#endif
 +
-     return;
-   }
- 
+   // The uninstall command-line switch is handled by the origin process; see
+   // ChromeMainDelegate::PostEarlyInitialization(...). The other process won't
+   // be able to become the singleton process and will display a window asking
