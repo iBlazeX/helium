@@ -1,29 +1,34 @@
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -672,6 +672,22 @@
+@@ -672,6 +672,27 @@
        command_line->AppendSwitchPath(switches::kUserDataDir, user_data_dir);
      } else if (policy_set) {
        chrome::SetUserDataDirSetByPolicy();
 +    } else if (!command_line->HasSwitch(switches::kUserDataDir)) {
 +      // Agent default: persistent profile under the install; an explicit
-+      // --user-data-dir or policy always wins.
++      // --user-data-dir or policy always wins. The not-writable fallback is a
++      // fork-namespaced dir, never the stock platform default (session bleed
++      // and ProcessSingleton collisions).
 +      base::FilePath exe_dir;
++      bool install_dir_ok = false;
 +      if (base::PathService::Get(base::FILE_EXE, &exe_dir)) {
 +        user_data_dir =
 +            exe_dir.DirName().Append(FILE_PATH_LITERAL("User Data"));
-+        if (base::PathService::OverrideAndCreateIfNeeded(
-+                chrome::DIR_USER_DATA, user_data_dir, false, true)) {
-+          command_line->AppendSwitchPath(switches::kUserDataDir,
-+                                         user_data_dir);
-+        } else {
-+          // Install dir not writable: fall back to the platform default.
-+          user_data_dir = base::FilePath(user_data_dir_buf);
-+        }
++        install_dir_ok = base::PathService::OverrideAndCreateIfNeeded(
++            chrome::DIR_USER_DATA, user_data_dir, false, true);
 +      }
++      if (!install_dir_ok) {
++        base::FilePath local_app_data;
++        base::PathService::Get(base::DIR_LOCAL_APP_DATA, &local_app_data);
++        user_data_dir =
++            local_app_data.Append(FILE_PATH_LITERAL("invisible-helium"))
++                .Append(FILE_PATH_LITERAL("User Data"));
++      }
++      command_line->AppendSwitchPath(switches::kUserDataDir, user_data_dir);
      }
      CHECK(base::PathService::OverrideAndCreateIfNeeded(
          chrome::DIR_USER_DATA, user_data_dir, false, true));
-@@ -1255,6 +1271,23 @@
+@@ -1255,6 +1276,23 @@
    }
  #endif
  
