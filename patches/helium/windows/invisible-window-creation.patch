@@ -1,0 +1,162 @@
+--- a/ui/views/win/hwnd_message_handler.h
++++ b/ui/views/win/hwnd_message_handler.h
+@@ -112,6 +112,11 @@
+   virtual void Init(HWND parent, const gfx::Rect& bounds);
+   virtual void InitModalType(ui::mojom::ModalType modal_type);
+ 
++  // Helium: create the window offscreen, owned by a hidden owner window
++  // (toolwindow ex-style) and excluded from screen capture, while keeping it
++  // shown and never minimized, so rendering and CDP stay live.
++  void SetAgentInvisible();
++
+   virtual void Close();
+   virtual void CloseNow();
+ 
+@@ -722,6 +727,9 @@
+   // Set to true in Close() and false is CloseNow().
+   bool waiting_for_close_now_;
+ 
++  // Helium: whether this window is agent-invisible (see SetAgentInvisible()).
++  bool agent_invisible_ = false;
++
+   // Whether all ancestors have been enabled. This is only used if is_modal_ is
+   // true.
+   bool restored_enabled_;
+--- a/ui/views/win/hwnd_message_handler.cc
++++ b/ui/views/win/hwnd_message_handler.cc
+@@ -364,6 +364,27 @@
+   return true;
+ }
+ 
++// Helium: a single hidden, never-activatable owner window. Showing a window
++// as owned by it keeps the window out of the taskbar and Alt-Tab.
++HWND GetHiddenOwnerWindow() {
++  static const HWND owner = ::CreateWindowExW(
++      WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP,
++      L"Static", nullptr, WS_OVERLAPPED | WS_DISABLED, 0, 0, 0, 0, nullptr,
++      nullptr, nullptr, nullptr);
++  return owner;
++}
++
++// Helium: fully outside the virtual desktop (never at the minimized
++// (-32000) position) so the shown window is never rendered on-screen.
++gfx::Rect OffscreenBounds(const gfx::Rect& bounds) {
++  gfx::Rect offscreen = bounds.IsEmpty() ? gfx::Rect(0, 0, 1280, 800) : bounds;
++  offscreen.set_x(::GetSystemMetrics(SM_XVIRTUALSCREEN) +
++                  ::GetSystemMetrics(SM_CXVIRTUALSCREEN) +
++                  offscreen.width() + 200);
++  offscreen.set_y(::GetSystemMetrics(SM_YVIRTUALSCREEN) + 200);
++  return offscreen;
++}
++
+ }  // namespace
+ 
+ class HWNDMessageHandler::ScopedMessageHandlingDepth {
+@@ -536,6 +557,11 @@
+   RemoveCurrentWindowFromFullscreenMonitorMap();
+ }
+ 
++void HWNDMessageHandler::SetAgentInvisible() {
++  agent_invisible_ = true;
++  set_window_ex_style(window_ex_style() | WS_EX_TOOLWINDOW);
++}
++
+ void HWNDMessageHandler::Init(HWND parent, const gfx::Rect& bounds) {
+   TRACE_EVENT0("views", "HWNDMessageHandler::Init");
+   GetMonitorAndRects(bounds.ToRECT(), &last_monitor_, &last_monitor_rect_,
+@@ -543,8 +569,25 @@
+ 
+   initial_bounds_valid_ = !bounds.IsEmpty();
+ 
++  // Helium: create agent-invisible windows offscreen and owned by a hidden
++  // window, so they never appear on screen, in the taskbar or in Alt-Tab.
++  gfx::Rect initial_bounds = bounds;
++  if (agent_invisible_) {
++    if (!parent) {
++      parent = GetHiddenOwnerWindow();
++    }
++    initial_bounds = OffscreenBounds(bounds);
++    initial_bounds_valid_ = true;
++  }
++
+   // Create the platform window.
+-  WindowImpl::Init(parent, bounds);
++  WindowImpl::Init(parent, initial_bounds);
++
++  // Helium: keep the window out of screen captures (BitBlt, OBS, screen
++  // share) while it stays shown and non-minimized for rendering and CDP.
++  if (agent_invisible_) {
++    ::SetWindowDisplayAffinity(hwnd(), WDA_EXCLUDEFROMCAPTURE);
++  }
+ 
+   InitExtras();
+ }
+@@ -837,6 +880,14 @@
+                               const gfx::Rect& pixel_restore_bounds) {
+   TRACE_EVENT0("views", "HWNDMessageHandler::Show");
+ 
++  // Helium: never bring an agent-invisible window on-screen via a
++  // maximized/fullscreen show state; it stays shown at its offscreen rect.
++  if (agent_invisible_ &&
++      (show_state == ui::mojom::WindowShowState::kMaximized ||
++       show_state == ui::mojom::WindowShowState::kFullscreen)) {
++    show_state = ui::mojom::WindowShowState::kNormal;
++  }
++
+   int native_show_state;
+   if (show_state == ui::mojom::WindowShowState::kMaximized &&
+       !pixel_restore_bounds.IsEmpty()) {
+@@ -927,6 +978,10 @@
+ }
+ 
+ void HWNDMessageHandler::Maximize() {
++  // Helium: maximizing would bring the window on-screen; keep it offscreen.
++  if (agent_invisible_) {
++    return;
++  }
+   if (IsFullscreen()) {
+     SetFullscreen(false, display::kInvalidDisplayId);
+   }
+@@ -1174,6 +1229,10 @@
+ 
+ void HWNDMessageHandler::SetFullscreen(bool fullscreen,
+                                        int64_t target_display_id) {
++  // Helium: entering fullscreen would bring the window on-screen.
++  if (agent_invisible_ && fullscreen) {
++    return;
++  }
+   // Erase any prior reference to this window in the fullscreen window map.
+   RemoveCurrentWindowFromFullscreenMonitorMap();
+ 
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -284,6 +284,14 @@
+                         GetWidget()->widget_delegate(),
+                         native_widget_delegate_.get());
+ 
++  // Helium: browser windows are created invisible (offscreen, unlisted,
++  // capture-excluded) while staying shown and non-minimized, so rendering
++  // and CDP remain live. Undocked DevTools windows stay visible.
++  if (params.type == Widget::InitParams::TYPE_WINDOW &&
++      params.name != "DevToolsWindow") {
++    message_handler_->SetAgentInvisible();
++  }
++
+   HWND parent_hwnd = nullptr;
+   if (params.parent && params.parent->GetHost()) {
+     parent_hwnd = params.parent->GetHost()->GetAcceleratedWidget();
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -1037,6 +1037,12 @@
+     manager->OnBrowserWindowCreated();
+   }
+ 
++  // Helium: name undocked DevTools windows so the window layer can exempt
++  // them from agent invisibility (see DesktopWindowTreeHostWin::Init).
++  if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++    set_internal_name("DevToolsWindow");
++  }
++
+   SetShowIcon(::ShouldShowWindowIcon(
+       browser_.get(), AppUsesWindowControlsOverlay(), AppUsesTabbed()));
+ 
