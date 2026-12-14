@@ -475,3 +475,4 @@ helium/windows/updater/update-notifications.patch
 helium/windows/invisible-window-creation.patch
 
 helium/windows/disable-native-win-occlusion.patch
+helium/windows/peek-toggle.patch

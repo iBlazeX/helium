@@ -1,0 +1,97 @@
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -144,8 +144,10 @@
+ #include "services/tracing/public/cpp/stack_sampling/tracing_sampler_profiler.h"
+ #include "third_party/blink/public/common/origin_trials/origin_trials_settings_provider.h"
+ #include "third_party/perfetto/include/perfetto/tracing/track.h"
++#include "ui/base/base_window.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/color/color_provider_manager.h"
++#include "ui/gfx/geometry/rect.h"
+ #include "ui/gl/gl_switches.h"
+ 
+ // Per-platform #include blocks, in alphabetical order.
+@@ -248,6 +250,7 @@
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
++#include <windows.h>
+ #include "base/win/win_util.h"
+ #include "chrome/browser/first_run/upgrade_util_win.h"
+ #include "chrome/browser/notifications/win/notification_launch_id.h"
+@@ -550,12 +553,75 @@
+ #endif
+ 
+ #if BUILDFLAG(ENABLE_PROCESS_SINGLETON)
++#if BUILDFLAG(IS_WIN)
++
++// Helium: `--peek` switch handled by the singleton notification callback, so
++// a second `chrome.exe --peek` process toggles peeking on the running
++// instance and exits. With no running instance the switch is ignored (the
++// new process just becomes the browser, which starts hidden).
++constexpr char kHeliumPeekSwitch[] = "peek";
++
++// Helium: toggle the last-active browser window between its offscreen
++// (agent-invisible) rect and an on-screen rect. Peeking only moves bounds;
++// the hidden attributes (WS_EX_TOOLWINDOW, hidden owner, capture exclusion)
++// from patches/helium/windows/invisible-window-creation.patch are never
++// touched, so peeking leaves no permanent side effects. The offscreen rect
++// formula mirrors that patch.
++void TogglePeekForLastActiveBrowser() {
++  BrowserWindowInterface* browser =
++      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
++  if (!browser ||
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_DEVTOOLS) {
++    return;
++  }
++  ui::BaseWindow* window = browser->GetWindow();
++  if (window->IsMinimized()) {
++    window->Restore();
++  }
++  const gfx::Rect virtual_screen(
++      ::GetSystemMetrics(SM_XVIRTUALSCREEN),
++      ::GetSystemMetrics(SM_YVIRTUALSCREEN),
++      ::GetSystemMetrics(SM_CXVIRTUALSCREEN),
++      ::GetSystemMetrics(SM_CYVIRTUALSCREEN));
++  const gfx::Rect bounds = window->GetBounds();
++  const bool to_screen = !virtual_screen.Intersects(bounds);
++  gfx::Rect target = bounds;
++  if (to_screen) {
++    // Peek on: center the window over the virtual screen.
++    target.set_x(virtual_screen.x() +
++                 (virtual_screen.width() - bounds.width()) / 2);
++    target.set_y(virtual_screen.y() +
++                 (virtual_screen.height() - bounds.height()) / 2);
++  } else {
++    // Peek off: back to the offscreen rect used at creation.
++    target.set_x(virtual_screen.x() + virtual_screen.width() +
++                 bounds.width() + 200);
++    target.set_y(virtual_screen.y() + 200);
++  }
++  window->SetBounds(target);
++  if (to_screen) {
++    window->Activate();
++  }
++}
++
++#endif  // BUILDFLAG(IS_WIN)
++
+ void ProcessSingletonNotificationCallbackImpl(
+     base::CommandLine command_line,
+     const base::FilePath& current_directory) {
+   // Drop the request if the browser process is already shutting down.
+   if (!g_browser_process || g_browser_process->IsShuttingDown() ||
+       browser_shutdown::HasShutdownStarted()) {
++#if BUILDFLAG(IS_WIN)
++  // Helium: `--peek` toggles the last-active browser window between its
++  // offscreen (hidden) and on-screen (peek) rects; it must not open a new
++  // browser window.
++  if (command_line.HasSwitch(kHeliumPeekSwitch)) {
++    TogglePeekForLastActiveBrowser();
++    return;
++  }
++#endif
++
+     return;
+   }
+ 
